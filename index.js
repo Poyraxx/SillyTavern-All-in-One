@@ -22,7 +22,7 @@ function camp() {
     return settings().kampanyalar[campKey()] ?? {};
 }
 
-const blank = () => ({ sahne: {}, ölçer: {}, para: {}, para_net: {}, eklenen: [], çıkan: [], ilişki: {}, olaylar: [], mektuplar: [], planlar: [], biten: [], log: [], gizli: { plan: [], biten: [], kişiler: {} } });
+const blank = () => ({ sahne: {}, ölçer: {}, para: {}, para_net: {}, eklenen: [], çıkan: [], ilişki: {}, olaylar: [], mektuplar: [], planlar: [], biten: [], log: [], gizli: { plan: [], biten: [], kişiler: {}, sapmalar: [], dünya: [], bilgi: [] } });
 
 function meta() {
     const m = ctx().chatMetadata;
@@ -32,15 +32,26 @@ function meta() {
 
 const st = () => meta().s;
 
+function overlay() {
+    const o = st().gizli ??= { plan: [], biten: [], kişiler: {}, sapmalar: [], dünya: [], bilgi: [] };
+    for (const [k, v] of Object.entries({ plan: [], biten: [], kişiler: {}, sapmalar: [], dünya: [], bilgi: [] })) o[k] ??= v;
+    return o;
+}
+
 function secret() {
     const g = camp().gizli ?? {};
-    const o = st().gizli ??= { plan: [], biten: [], kişiler: {} };
+    const o = overlay();
     const done = o.biten.map(fold);
     return {
         plan: [...(g.plan ?? []), ...o.plan].filter((x) => !done.includes(fold(x))),
         sırlar: g.sırlar ?? [],
-        bilgi: g.bilgi ?? [],
+        bilgi: [...(g.bilgi ?? []), ...o.bilgi],
         kişiler: { ...(g.kişiler ?? {}), ...o.kişiler },
+        sapmalar: o.sapmalar,
+        dünya: o.dünya,
+        kanon: g.kanon ?? '',
+        gruplar: g.gruplar ?? '',
+        durum: g.dünya ?? {},
     };
 }
 
@@ -48,6 +59,9 @@ function gmText() {
     const g = secret();
     const here = (scene().sahnedekiler ?? []).map((x) => person(x)?.ad ?? x);
     const lines = [];
+    if (g.kanon) lines.push('Kanondan sapmalar (kampanya başından): ' + cut(g.kanon.replace(/\s+/g, ' '), 1800));
+    if (g.sapmalar.length) lines.push('Kelebek etkisi, oyuncunun seçimleriyle değişenler ve yankıları: ' + g.sapmalar.slice(-10).map((x) => cut(x, 300)).join(' | '));
+    if (g.dünya.length) lines.push('Ekran dışında olanlar (oyuncu henüz bilmiyor; haber, söylenti, iz veya sonuç olarak ortaya çıkabilir): ' + g.dünya.slice(-8).map((x) => cut(x, 250)).join(' | '));
     if (g.plan.length) lines.push('İleride olacaklar ve plot twistler: ' + g.plan.map((x) => cut(x, 300)).join(' | '));
     if (g.sırlar.length) lines.push('Çözülmemiş sırlar: ' + g.sırlar.map((x) => cut(x, 300)).join(' | '));
     const know = g.bilgi.filter((b) => b.bilenler?.some((x) => here.some((y) => same(x, y))));
@@ -55,7 +69,7 @@ function gmText() {
     const npc = Object.entries(g.kişiler).filter(([ad]) => here.some((y) => same(ad, y) || fold(y).includes(fold(ad))));
     if (npc.length) lines.push('Sahnedekilerin gizli hedefleri: ' + npc.map(([ad, v]) => `${ad}: ${cut(v, 300)}`).join(' | '));
     if (!lines.length) return '[GM planı boş. Arka planda kurulacak; şimdilik sahneye ve kayda göre anlat.]';
-    return cut(['[GM\'e özel plan. Oyuncuya asla doğrudan söyleme, ima ederek, ipucu ve sonuç olarak sahneye yerleştir. Bir NPC yalnız bildiğini bilir. Oyuncunun seçimi planı değiştirebilir; planı zorla dayatma.]', ...lines].join('\n'), 4000);
+    return cut(['[GM\'e özel plan. Oyuncuya asla doğrudan söyleme, ima ederek, ipucu ve sonuç olarak sahneye yerleştir. Bir NPC yalnız bildiğini bilir. Dünya oyuncunun seçimlerine tepki verir: kanon olaylar oyuncunun değiştirdiği yerlerde aynen olmak zorunda değil, yankılar gecikmeli de gelebilir. NPC\'ler ve gruplar oyuncu yokken de kendi hedeflerini izler. Planı zorla dayatma.]', ...lines].join('\n'), 7000);
 }
 
 function save(tool, args) {
@@ -407,35 +421,55 @@ Sadece sohbette gerçekten olan değişiklikleri yaz. Değişmeyen alanı null v
 Bu değişiklikler zaten kaydedildi, tekrar yazma:
 ${done || 'yok'}`;
 
-const PLAN_EVERY = 10;
+const PLAN_EVERY = 8;
 let planCount = 0;
 let planning = false;
 
-const PLAN_PROMPT = (cur) => `[OOC: Bu gizli bir GM planlama görevidir. Oyuncu bunu görmez. Hikâyeye devam etme.]
-Kampanyanın dünyasına, karakterlerine ve şimdiye kadarki olaylara bakarak ileride olacakları planla. Yalnızca JSON döndür:
-{"yeni_plan": ["ileride olacak olay veya plot twist, ne zaman/nasıl ortaya çıkacağıyla"], "biten": ["gerçekleşen veya artık imkânsız olan plan maddesi, aynen"], "kişiler": {"NPC adı": "gizli hedefi, sırrı veya oyuncudan sakladığı plan"}}
-Kurallar: En fazla 3 yeni madde. Dünyanın kurallarıyla ve kayıtla çelişme. Oyuncunun seçimlerine yer bırak; sonucu zorlama. Twistler önceden ipucu verilebilecek türden olsun. Reşit olmayan karakterlerle cinsel içerik yok. Değişiklik yoksa boş listeler döndür.
+const PLAN_PROMPT = (g, cur) => `[OOC: Bu gizli bir GM planlama ve dünya simülasyonu görevidir. Oyuncu bunu görmez. Hikâyeye devam etme.]
+Son sahnelere bak ve dünyayı bir adım ilerlet. Yalnızca JSON döndür:
+{"sapma": ["oyuncunun bir seçimiyle kanondan veya beklenen akıştan ne değişti; aksi hâlde ne olacaktı; bunun yankısı kimi nasıl etkileyecek"], "ekran_dışı": ["oyuncu yokken bir NPC'nin veya grubun yaptığı, sonuçları sonra ortaya çıkacak somut hamle (tarih/yer ile)"], "bilgi": [{"bilgi": "yayılan bir bilgi veya söylenti", "bilenler": ["onu artık bilen kişi"]}], "yeni_plan": ["ileride olacak olay veya plot twist, ne zaman/nasıl ortaya çıkacağıyla"], "biten": ["gerçekleşen veya oyuncunun seçimiyle imkânsız olan plan maddesi, aynen"], "kişiler": {"NPC adı": "güncel gizli hedefi, sırrı veya oyuncudan sakladığı plan"}}
+Kurallar: Her listede en fazla 3 madde. Sapma yalnız sahnede gerçekten olan bir seçime dayanır. Ekran dışı hamleler kişinin karakterine, bildiklerine ve imkânlarına uyar; kimseyi öldürme, olayı çözme. Kanondaki olayları oyuncunun dokunmadığı yerlerde koru, dokunduğu yerlerde mantıklı şekilde değiştir. Twistler önceden ipucu verilebilecek türden olsun. Reşit olmayan karakterlerle cinsel içerik yok. Değişiklik yoksa boş listeler döndür.
+Kampanya başındaki sapmalar:
+${cut(g.kanon, 3000) || 'yok'}
+Gruplar:
+${cut(g.gruplar, 3000) || 'yok'}
+Dünya durumu:
+${cut(JSON.stringify(g.durum), 2500)}
+Şimdiye kadarki kelebek etkileri:
+${g.sapmalar.map((x) => '- ' + x).join('\n') || 'yok'}
+Ekran dışı son olaylar:
+${g.dünya.slice(-10).map((x) => '- ' + x).join('\n') || 'yok'}
 Mevcut plan:
 ${cur || 'boş'}`;
 
 async function planAhead() {
-    if (planning || syncing || !campKey()) return;
+    if (planning || syncing || !campKey()) return false;
     planning = true;
     try {
         const g = secret();
         const cur = [...g.plan.map((x) => '- ' + x), ...Object.entries(g.kişiler).map(([a, v]) => `- ${a}: ${v}`)].join('\n');
-        const raw = await ctx().generateQuietPrompt({ quietPrompt: PLAN_PROMPT(cur), responseLength: 4000 });
+        const raw = await ctx().generateQuietPrompt({ quietPrompt: PLAN_PROMPT(g, cur), responseLength: 5000 });
         const m = String(raw).match(/\{[\s\S]*\}/);
-        if (!m) return;
+        if (!m) return false;
         const a = JSON.parse(m[0]);
-        const o = st().gizli ??= { plan: [], biten: [], kişiler: {} };
-        for (const x of (a.biten ?? []).slice(0, 6)) if (g.plan.some((y) => same(x, y))) o.biten.push(cut(x, 400));
-        for (const x of (a.yeni_plan ?? []).slice(0, 3)) if (x && !g.plan.some((y) => same(x, y))) o.plan.push(cut(x, 400));
-        for (const [ad, v] of Object.entries(a.kişiler ?? {}).slice(0, 6)) if (ad && v) o.kişiler[person(ad)?.ad ?? cut(ad, 60)] = cut(v, 400);
+        const o = overlay();
+        const list = (v) => (Array.isArray(v) ? v : []).filter((x) => typeof x === 'string' && x.trim()).slice(0, 3).map((x) => cut(x.trim(), 400));
+        const date = scene().tarih ? `[${cut(scene().tarih, 40)}] ` : '';
+        for (const x of list(a.biten)) if (g.plan.some((y) => same(x, y))) o.biten.push(x);
+        for (const x of list(a.yeni_plan)) if (!g.plan.some((y) => same(x, y))) o.plan.push(x);
+        for (const x of list(a.sapma)) if (!o.sapmalar.some((y) => same(x, y))) o.sapmalar.push(date + x);
+        for (const x of list(a.ekran_dışı)) o.dünya.push(date + x);
+        for (const b of (Array.isArray(a.bilgi) ? a.bilgi : []).slice(0, 3)) if (b?.bilgi && Array.isArray(b.bilenler)) o.bilgi.push({ bilgi: cut(b.bilgi, 300), bilenler: b.bilenler.slice(0, 8).map((x) => person(x)?.ad ?? cut(x, 60)) });
+        for (const [ad, v] of Object.entries(a.kişiler ?? {}).slice(0, 6)) if (ad && typeof v === 'string' && v) o.kişiler[person(ad)?.ad ?? cut(ad, 60)] = cut(v, 400);
+        o.sapmalar = o.sapmalar.slice(-40);
+        o.dünya = o.dünya.slice(-30);
+        o.bilgi = o.bilgi.slice(-40);
         planCount = 0;
         ctx().saveMetadataDebounced();
+        return true;
     } catch (e) {
         console.warn('[Daevrim] GM planı güncellenemedi', e);
+        return false;
     } finally {
         planning = false;
     }
@@ -554,8 +588,8 @@ ${x.sonraki ? `<div>→ ${esc(x.sonraki)}</div>` : ''}${x.kimler?.length ? `<sma
 ${m.kimden || m.kime ? `<small>${m.kimden ? 'Kimden: ' + esc(m.kimden) : ''} ${m.kime ? 'Kime: ' + esc(m.kime) : ''}</small>` : ''}
 ${m.tarih ? `<small>${esc(m.tarih)}</small>` : ''}<div class="d_ptext">${esc(m.metin || '—')}</div></div>`).join('') || '<div class="d_sec">Mektup yok.</div>',
         kampanya: `
-<div class="d_sec"><b>${esc(c.ad ?? 'Kampanya yok')}</b><br><small>${(c.kişiler ?? []).length} kişi · ${(c.geçmiş ?? []).length} geçmiş olay · ${items().length} eşya</small><br><small>Gizli GM planı: ${secret().plan.length} madde, ${Object.keys(secret().kişiler).length} NPC sırrı (içeriği gösterilmez)</small></div>
-<div class="d_btns"><span class="menu_button" data-act="import">İçe aktar</span><span class="menu_button" data-act="export">Dışa aktar</span><span class="menu_button" data-act="edit">Düzenle</span><span class="menu_button" data-act="reset">Kaydı sıfırla</span><span class="menu_button" data-act="plan">GM planını güncelle</span></div>
+<div class="d_sec"><b>${esc(c.ad ?? 'Kampanya yok')}</b><br><small>${(c.kişiler ?? []).length} kişi · ${(c.geçmiş ?? []).length} geçmiş olay · ${items().length} eşya</small><br><small>Gizli GM katmanı: ${secret().plan.length} plan, ${secret().sapmalar.length} kelebek etkisi, ${secret().dünya.length} ekran dışı olay, ${Object.keys(secret().kişiler).length} NPC sırrı (içeriği gösterilmez)</small></div>
+<div class="d_btns"><span class="menu_button" data-act="import">İçe aktar</span><span class="menu_button" data-act="export">Dışa aktar</span><span class="menu_button" data-act="edit">Düzenle</span><span class="menu_button" data-act="reset">Kaydı sıfırla</span><span class="menu_button" data-act="plan">Dünyayı ilerlet</span></div>
 <input type="file" accept=".json" id="daevrim_file" hidden>`,
     };
 }
@@ -587,11 +621,10 @@ async function act(name) {
         return;
     }
     if (name === 'plan') {
-        toastr.info('GM planı arka planda güncelleniyor.');
-        const n = secret().plan.length;
-        await planAhead();
+        toastr.info('Dünya arka planda ilerletiliyor, yaklaşık bir dakika.');
+        const ok = await planAhead();
         refresh();
-        return toastr.success(`GM planı: ${secret().plan.length} madde (${secret().plan.length - n >= 0 ? '+' : ''}${secret().plan.length - n}).`);
+        return ok ? toastr.success('GM planı ve dünya güncellendi.') : toastr.warning('Model geçerli plan döndürmedi, sonra tekrar dene.');
     }
     if (name === 'reset') {
         if (!await c.callGenericPopup('Bu sohbetteki Daevrim kaydı kampanyanın başlangıç durumuna dönecek.', c.POPUP_TYPE.CONFIRM)) return;
