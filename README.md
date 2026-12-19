@@ -1,7 +1,38 @@
 # Daevrim for SillyTavern
 
-Side panel and tools for SillyTavern: status, skill cards, plans, letters and rewind.
+Standalone RPG game-master layer for SillyTavern. No server or bridge needed.
 
-Install: SillyTavern → Extensions → Install extension → `https://github.com/Poyraxx/SillyTavern-Daevrim`
+- Campaign record per character: scene, gauges, money, items, skill cards, powers, plans, letters, people, history
+- Function tools for the model: search history, person info, update scene / player / inventory / relationship / plan, log events, write letters, remember player rules
+- Automatic record sync every 4 GM messages
+- Per-chat state with rewind: every message gets a rewind button, swipes and deletions roll the record back
+- Side panel: Durum, Yetenekler, Planlar, Mektuplar, Kampanya (import / export / edit JSON)
 
-Requires the Daevrim bridge running on `http://127.0.0.1:8771`.
+## Install
+
+Extensions → Install extension → `https://github.com/Poyraxx/SillyTavern-Daevrim`
+
+Enable function calling in the connection settings.
+
+## Campaign format
+
+```json
+{
+  "ad": "Campaign",
+  "oyuncu": {"ad": "Name", "rütbe": "Rank"},
+  "sahne": {"tarih": "", "yer": "", "sahnedekiler": [], "durum": ""},
+  "ölçerler": [{"ad": "Sağlık", "max": 10, "değer": 10}],
+  "para": {"gümüş": 0},
+  "statlar": {"STR": 10, "scale": 20},
+  "kartlar": [{"ad": "Skill", "nadirlik": "Epic", "seviye": 1}],
+  "güçler": [{"ad": "Power", "satırlar": [], "çubuklar": {"Ability": 50}}],
+  "eğitim": {},
+  "eşyalar": [],
+  "mektuplar": [{"başlık": "", "metin": ""}],
+  "planlar": [{"başlık": "", "durum": "ACTIVE", "sonraki": "", "kimler": []}],
+  "kişiler": [{"ad": "", "takma": [], "bilgi": {}, "ilişki": {}}],
+  "geçmiş": [{"tarih": "", "başlık": "", "açıklama": ""}]
+}
+```
+
+Rarity colors: common, rare, epic, legendary, signature, mythic.

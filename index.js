@@ -1,33 +1,265 @@
-const URL = 'http://127.0.0.1:8771';
 const ctx = () => SillyTavern.getContext();
+const fold = (s) => String(s ?? '').replace(/İ/g, 'i').replace(/I/g, 'ı').toLocaleLowerCase('tr');
+const clone = (x) => JSON.parse(JSON.stringify(x));
+const cut = (s, n) => String(s ?? '').slice(0, n);
+const same = (a, b) => fold(a).trim() === fold(b).trim();
 
-async function call(name, args) {
-    const r = await fetch(`${URL}/tool/${name}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Daevrim': '1' },
-        body: JSON.stringify(args ?? {}),
-    });
-    const j = await r.json();
-    refresh();
-    return j.result;
+const DEFAULT_GAUGES = [{ ad: 'Sağlık', max: 10, değer: 10 }, { ad: 'Enerji', max: 10, değer: 10 }];
+
+function settings() {
+    const e = ctx().extensionSettings;
+    e.daevrim ??= { kampanyalar: {} };
+    return e.daevrim;
 }
+
+function campKey() {
+    const c = ctx();
+    if (c.groupId) return 'g:' + c.groupId;
+    return c.characters[c.characterId]?.avatar ?? null;
+}
+
+function camp() {
+    return settings().kampanyalar[campKey()] ?? {};
+}
+
+const blank = () => ({ sahne: {}, ölçer: {}, para: {}, para_net: {}, eklenen: [], çıkan: [], ilişki: {}, olaylar: [], mektuplar: [], planlar: [], biten: [], log: [] });
+
+function meta() {
+    const m = ctx().chatMetadata;
+    m.daevrim ??= { s: blank(), snaps: {}, bellek: [] };
+    return m.daevrim;
+}
+
+const st = () => meta().s;
+
+function save(tool, args) {
+    const s = st();
+    s.log.push({ tool, args });
+    s.log = s.log.slice(-40);
+    ctx().saveMetadataDebounced();
+    refresh();
+}
+
+function scene() {
+    return { ...(camp().sahne ?? {}), ...st().sahne };
+}
+
+function gauges() {
+    const base = camp().ölçerler?.length ? camp().ölçerler : DEFAULT_GAUGES;
+    return base.map((g) => ({ ...g, değer: st().ölçer[g.ad] ?? g.değer }));
+}
+
+function money() {
+    const base = camp().para ?? {};
+    const out = {};
+    for (const k of new Set([...Object.keys(base), ...Object.keys(st().para), ...Object.keys(st().para_net)])) {
+        if (st().para[k] != null) out[k] = st().para[k];
+        else if (base[k] != null) out[k] = base[k] + (st().para_net[k] ?? 0);
+        else out[k] = null;
+    }
+    return out;
+}
+
+function moneyText() {
+    const m = money();
+    const parts = Object.entries(m).map(([k, v]) => v == null ? `${k} bilinmiyor${st().para_net[k] ? ` (${st().para_net[k] > 0 ? '+' : ''}${st().para_net[k]})` : ''}` : `${v} ${k}`);
+    return parts.join(', ') || '—';
+}
+
+const gone = () => st().çıkan.map(fold);
+
+function items() {
+    const g = gone();
+    return [...(camp().eşyalar ?? []), ...st().eklenen].filter((x) => !g.includes(fold(x)));
+}
+
+function letters() {
+    const g = gone();
+    return [...(camp().mektuplar ?? []), ...st().mektuplar].filter((m) => !g.includes(fold(m.başlık)));
+}
+
+function plans() {
+    const done = st().biten.map(fold);
+    return [...(camp().planlar ?? []).filter((p) => !done.includes(fold(p.başlık))), ...st().planlar.map((p) => ({ ...p, durum: 'ST', kimler: [] }))];
+}
+
+function person(name) {
+    const q = fold(name).trim();
+    if (!q) return null;
+    const all = camp().kişiler ?? [];
+    const exact = all.find((n) => fold(n.ad) === q || (n.takma ?? []).some((t) => fold(t) === q));
+    if (exact) return exact;
+    const hits = all.filter((n) => fold(n.ad).split(/\s+/).includes(q) || (q.length > 3 && fold(n.ad).includes(q)));
+    return hits.length === 1 ? hits[0] : null;
+}
+
+function relations() {
+    const out = [];
+    for (const x of scene().sahnedekiler ?? []) {
+        const n = person(x);
+        out.push({ ad: n?.ad ?? x, durum: st().ilişki[n?.ad ?? x] ?? n?.ilişki?.current_state ?? null });
+    }
+    for (const [ad, durum] of Object.entries(st().ilişki)) if (!out.some((r) => r.ad === ad)) out.push({ ad, durum });
+    return out;
+}
+
+function contextText() {
+    const sc = scene();
+    const lines = ['[Daevrim kaydındaki son bilinen durum. Sohbette daha yeni bir bilgi varsa sohbet geçerlidir; o zaman ilgili güncelleme aracıyla kaydı düzelt.]',
+        `Tarih: ${sc.tarih ?? '—'} | Yer: ${sc.yer ?? '—'} | Sahnede: ${(sc.sahnedekiler ?? []).join(', ') || '—'}`];
+    if (sc.durum) lines.push(`Sahne: ${sc.durum}`);
+    lines.push('Oyuncu: ' + gauges().map((g) => `${g.ad} ${g.değer ?? '?'}/${g.max}`).join(', ') + `. Para: ${moneyText()}.`);
+    lines.push('Eşyaları: ' + (items().join(', ') || '—'));
+    const p = plans().filter((x) => x.durum === 'ST' || x.durum === 'ACTIVE');
+    if (p.length) lines.push('Açık planlar: ' + p.map((x) => x.başlık + (x.sonraki ? ` → ${x.sonraki}` : '')).join(' | '));
+    if (st().olaylar.length) lines.push('Bu sohbette yaşananlar: ' + st().olaylar.slice(-12).map((e) => `${e.tarih ?? ''} ${e.başlık}: ${e.açıklama}`).join(' | '));
+    if (meta().bellek.length) lines.push('Oyuncunun kalıcı istekleri: ' + meta().bellek.join(' | '));
+    lines.push('Geçmişte ne olduğundan emin değilsen gecmis_ara ile kayda bak. Sahne, para, eşya, ölçerler, ilişki, plan, mektup veya önemli olay değiştiğinde ilgili güncelleme aracını çağır. Araç kullandığını anlatıda belirtme.');
+    return lines.join('\n');
+}
+
+const plain = (s) => String(s ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+
+const T = {
+    gecmis_ara(a) {
+        const terms = String(a.sorgu ?? '').split(/\s+/).filter((t) => t.length > 2).map(fold);
+        if (!terms.length) return 'Sorgu boş.';
+        const need = Math.max(1, Math.ceil(terms.length / 2));
+        const hit = (txt) => terms.filter((t) => fold(txt).includes(t)).length >= need;
+        const out = [];
+        for (const e of st().olaylar) if (hit(e.başlık + ' ' + e.açıklama)) out.push(`(bu sohbet) ${e.tarih ?? ''} — ${e.başlık}: ${e.açıklama}`);
+        for (const e of camp().geçmiş ?? []) if (hit(e.başlık + ' ' + e.açıklama)) out.push(`${e.tarih} — ${e.başlık}: ${e.açıklama}`);
+        const chat = ctx().chat;
+        for (let i = chat.length - 1; i >= 0 && out.length < 14; i--) {
+            const m = chat[i];
+            if (m.is_system || !m.mes) continue;
+            const txt = plain(m.mes);
+            if (!hit(txt)) continue;
+            const at = Math.max(0, Math.min(...terms.map((t) => fold(txt).indexOf(t)).filter((x) => x >= 0)) - 200);
+            out.push(`(mesaj ${i}, ${m.is_user ? 'oyuncu' : 'GM'}) …${txt.slice(at, at + 600)}…`);
+        }
+        return out.slice(0, 10).join('\n\n') || 'Kayıtta bununla ilgili bir şey yok. Uydurma.';
+    },
+    kisi_bilgisi(a) {
+        const n = person(a.ad);
+        if (!n) return 'Bu isimde kayıtlı kişi yok.';
+        const rel = { ...(n.ilişki ?? {}) };
+        if (st().ilişki[n.ad]) rel.current_state = st().ilişki[n.ad];
+        return JSON.stringify({ ad: n.ad, ...n.bilgi, oyuncuyla_ilişki: rel });
+    },
+    sahne_guncelle(a) {
+        const ch = {};
+        if (a.tarih) ch.tarih = cut(a.tarih, 60);
+        if (a.yer) ch.yer = cut(a.yer, 80);
+        if (a.durum) ch.durum = cut(a.durum, 450);
+        if (Array.isArray(a.sahnedekiler)) ch.sahnedekiler = a.sahnedekiler.map((x) => person(x)?.ad ?? cut(x, 60));
+        if (!Object.keys(ch).length) return 'Değişiklik yok.';
+        Object.assign(st().sahne, ch);
+        save('sahne_guncelle', a);
+        return 'Sahne kaydedildi.';
+    },
+    oyuncu_guncelle(a) {
+        const vals = a.degerler && typeof a.degerler === 'object' ? a.degerler : {};
+        const done = [];
+        for (const [k, v] of Object.entries(vals)) {
+            const g = gauges().find((x) => same(x.ad, k));
+            if (!g) return `'${k}' diye bir ölçer yok. Ölçerler: ${gauges().map((x) => x.ad).join(', ')}. Kaydedilmedi.`;
+            const n = Math.round(Number(v));
+            if (!(n >= 0 && n <= g.max)) return `${g.ad} 0-${g.max} arası olmalı. Kaydedilmedi.`;
+            st().ölçer[g.ad] = n;
+            done.push(g.ad);
+        }
+        if (!done.length) return 'Değişiklik yok.';
+        save('oyuncu_guncelle', a);
+        return 'Kaydedildi: ' + done.join(', ');
+    },
+    envanter_guncelle(a) {
+        const have = items().map(fold).concat(letters().map((m) => fold(m.başlık)));
+        for (const x of a.cikar ?? []) if (!have.includes(fold(x))) return `'${x}' oyuncunun üzerinde değil. Kaydedilmedi. Üzerindekiler: ${items().join(', ')}`;
+        const m = money();
+        const next = {};
+        for (const [k, v] of Object.entries(a.para_toplam ?? {})) {
+            if (Number(v) < 0) return 'Para eksi olamaz. Kaydedilmedi.';
+            next[k] = ['set', Math.round(Number(v))];
+        }
+        for (const [k, v] of Object.entries(a.para_degisim ?? {})) {
+            if (next[k]) continue;
+            const d = Math.round(Number(v) || 0);
+            if (m[k] != null && m[k] + d < 0) return `Para yetmiyor (${moneyText()}). Kaydedilmedi.`;
+            next[k] = ['add', d];
+        }
+        for (const [k, [op, v]] of Object.entries(next)) {
+            if (op === 'set') { st().para[k] = v; delete st().para_net[k]; }
+            else if (st().para[k] != null) st().para[k] += v;
+            else st().para_net[k] = (st().para_net[k] ?? 0) + v;
+        }
+        for (const x of a.cikar ?? []) {
+            if (st().eklenen.some((y) => same(x, y))) st().eklenen = st().eklenen.filter((y) => !same(x, y));
+            else st().çıkan.push(cut(x, 100));
+        }
+        for (const x of a.ekle ?? []) {
+            st().eklenen.push(cut(x, 80));
+            st().çıkan = st().çıkan.filter((y) => !same(x, y));
+        }
+        save('envanter_guncelle', a);
+        return `Kaydedildi. Para: ${moneyText()}.`;
+    },
+    iliski_guncelle(a) {
+        if (!a.ad || !a.durum) return 'Ad ve durum gerekli.';
+        const ad = person(a.ad)?.ad ?? cut(a.ad, 60);
+        st().ilişki[ad] = cut(a.durum, 400);
+        save('iliski_guncelle', a);
+        return `${ad} ile ilişki kaydedildi.`;
+    },
+    olay_kaydet(a) {
+        if (!a.baslik) return 'Başlık gerekli.';
+        st().olaylar.push({ tarih: scene().tarih ?? null, başlık: cut(a.baslik, 120), açıklama: cut(a.aciklama, 600) });
+        st().olaylar = st().olaylar.slice(-200);
+        save('olay_kaydet', a);
+        return 'Olay zaman çizelgesine eklendi.';
+    },
+    mektup_yaz(a) {
+        if (!a.metin) return 'Metin gerekli.';
+        const başlık = cut(a.baslik || 'Not', 100);
+        st().mektuplar.push({ başlık, kimden: cut(a.kimden, 60), kime: cut(a.kime, 60), metin: cut(a.metin, 4000), tarih: scene().tarih ?? null });
+        st().çıkan = st().çıkan.filter((y) => !same(başlık, y));
+        save('mektup_yaz', a);
+        return 'Mektup kaydedildi ve oyuncunun panelinde gösteriliyor.';
+    },
+    plan_guncelle(a) {
+        if (!a.baslik) return 'Başlık gerekli.';
+        st().planlar = st().planlar.filter((p) => !same(p.başlık, a.baslik));
+        if (a.bitti) st().biten.push(cut(a.baslik, 120));
+        else st().planlar.push({ başlık: cut(a.baslik, 120), sonraki: cut(a.sonraki, 300) });
+        save('plan_guncelle', a);
+        return 'Plan kaydedildi.';
+    },
+    hatirla(a) {
+        if (!a.metin) return 'Metin gerekli.';
+        meta().bellek.push(cut(a.metin, 300));
+        ctx().saveMetadataDebounced();
+        refresh();
+        return 'Belleğe kaydedildi.';
+    },
+};
 
 const str = { type: 'string' };
 const list = { type: 'array', items: { type: 'string' } };
+const nums = { type: 'object', additionalProperties: { type: 'integer' } };
 const obj = (properties, required = []) => ({ $schema: 'http://json-schema.org/draft-04/schema#', type: 'object', properties, required });
 
 const TOOLS = [
-    ['gecmis_ara', 'Geçmişi ara', 'Kampanya kaydında eski olayları, konuşmaları ve kişileri arar. Geçmişte ne olduğundan emin değilsen önce bunu kullan.',
+    ['gecmis_ara', 'Geçmişi ara', 'Kampanya kaydında ve sohbet geçmişinde eski olayları, konuşmaları ve kişileri arar. Geçmişte ne olduğundan emin değilsen önce bunu kullan.',
         obj({ sorgu: { type: 'string', description: 'Aranacak isim, yer veya olay' } }, ['sorgu'])],
-    ['kisi_bilgisi', 'Kişi bilgisi', 'Kayıtlı bir NPC hakkında oyuncunun bildiği bilgileri ve oyuncuyla ilişkisini getirir.',
+    ['kisi_bilgisi', 'Kişi bilgisi', 'Kayıtlı bir kişi hakkında bilinenleri ve oyuncuyla ilişkisini getirir.',
         obj({ ad: str }, ['ad'])],
     ['sahne_guncelle', 'Sahne', 'Tarih, saat, yer veya sahnedeki kişiler değiştiğinde sahneyi kaydeder.',
         obj({ tarih: { type: 'string', description: 'Örn. 26 Ekim 850, 14.00' }, yer: str, sahnedekiler: list, durum: { type: 'string', description: 'Sahnenin kısa özeti' } })],
-    ['oyuncu_guncelle', 'Oyuncu durumu', 'Oyuncunun sağlık (0-10), enerji (0-10) veya ODM gazı (0-100) değiştiğinde kaydeder.',
-        obj({ saglik: { type: 'integer' }, enerji: { type: 'integer' }, gaz: { type: 'integer' } })],
-    ['envanter_guncelle', 'Envanter', 'Oyuncu eşya aldığında, kaybettiğinde veya para harcadığında/kazandığında kaydeder. Para değişimini artı/eksi olarak ver; bakiye bilinmiyorsa ve sahnede netleştiyse gumus/bakir ile toplamı ver.',
-        obj({ ekle: list, cikar: list, gumus_degisim: { type: 'integer' }, bakir_degisim: { type: 'integer' }, gumus: { type: 'integer' }, bakir: { type: 'integer' } })],
-    ['iliski_guncelle', 'İlişki', 'Oyuncunun bir NPC ile ilişkisi belirgin biçimde değiştiğinde yeni durumu kaydeder.',
+    ['oyuncu_guncelle', 'Oyuncu durumu', 'Oyuncunun ölçerlerinden (sağlık, enerji vb.) biri değiştiğinde yeni değeri kaydeder. Bağlamda verilen ölçer adlarını kullan.',
+        obj({ degerler: { ...nums, description: 'Ölçer adı → yeni değer, örn. {"Sağlık": 7}' } }, ['degerler'])],
+    ['envanter_guncelle', 'Envanter', 'Oyuncu eşya aldığında, kaybettiğinde, verdiğinde veya para harcadığında/kazandığında kaydeder. Para değişimini para_degisim ile artı/eksi ver; toplam sahnede netleştiyse para_toplam ver.',
+        obj({ ekle: list, cikar: list, para_degisim: { ...nums, description: 'Birim → değişim, örn. {"gümüş": -3}' }, para_toplam: { ...nums, description: 'Birim → yeni toplam' } })],
+    ['iliski_guncelle', 'İlişki', 'Oyuncunun bir kişiyle ilişkisi belirgin biçimde değiştiğinde yeni durumu kaydeder.',
         obj({ ad: str, durum: str }, ['ad', 'durum'])],
     ['olay_kaydet', 'Olay', 'Hikâyede önemli bir olay olduğunda zaman çizelgesine kısa bir kayıt ekler.',
         obj({ baslik: str, aciklama: str }, ['baslik'])],
@@ -39,11 +271,19 @@ const TOOLS = [
         obj({ metin: str }, ['metin'])],
 ];
 
+function run(name, args) {
+    try {
+        return T[name](args ?? {});
+    } catch (e) {
+        return `Hata: ${e.message}`;
+    }
+}
+
 function registerTools() {
     for (const [name, displayName, description, parameters] of TOOLS) {
         ctx().registerFunctionTool({
             name, displayName, description, parameters,
-            action: (args) => call(name, args),
+            action: (args) => run(name, args),
             formatMessage: () => '',
             shouldRegister: () => true,
             stealth: false,
@@ -51,41 +291,48 @@ function registerTools() {
     }
 }
 
-async function inject() {
-    try {
-        const j = await (await fetch(`${URL}/context`)).json();
-        const c = ctx();
-        c.setExtensionPrompt('daevrim', j.text, c.extensionPromptTypes?.IN_CHAT ?? 1, 2, false, 0);
-    } catch (e) {
-        console.warn('[Daevrim] köprü yok', e);
-    }
+function inject() {
+    const c = ctx();
+    c.setExtensionPrompt('daevrim', campKey() ? contextText() : '', c.extensionPromptTypes?.IN_CHAT ?? 1, 2, false, 0);
 }
 
 const EVERY = 4;
 let count = 0;
 let syncing = false;
 
-const SYNC_PROMPT = (done) => `[OOC: Bu bir kayıt görevidir, hikâyeye devam etme.]
+const SYNC_PROMPT = (done, names) => `[OOC: Bu bir kayıt görevidir, hikâyeye devam etme.]
 Son ${EVERY * 2} mesajı oku ve Daevrim kaydında eksik kalan değişiklikleri çıkar. Yalnızca JSON döndür, başka hiçbir şey yazma:
 {"sahne": {"tarih": "", "yer": "", "sahnedekiler": [], "durum": ""} veya null,
- "oyuncu": {"saglik": 0-10, "enerji": 0-10, "gaz": 0-100} veya null,
- "envanter": {"ekle": [], "cikar": [], "gumus_degisim": 0, "bakir_degisim": 0} veya null,
+ "oyuncu": {"degerler": {${names}}} veya null,
+ "envanter": {"ekle": [], "cikar": [], "para_degisim": {}} veya null,
  "iliskiler": [{"ad": "", "durum": ""}],
  "olaylar": [{"baslik": "", "aciklama": ""}]}
 Sadece sohbette gerçekten olan değişiklikleri yaz. Değişmeyen alanı null veya boş bırak. Uydurma.
 Bu değişiklikler zaten kaydedildi, tekrar yazma:
 ${done || 'yok'}`;
 
+function recent() {
+    const log = st().log;
+    const mark = log.map((e) => e.tool).lastIndexOf('sync');
+    return log.slice(mark + 1).map((e) => `${e.tool}: ${JSON.stringify(e.args)}`).join('\n');
+}
+
 async function sync() {
-    if (syncing) return;
+    if (syncing || !campKey()) return;
     syncing = true;
     try {
-        const done = (await (await fetch(`${URL}/recent`)).json()).text;
-        const raw = await ctx().generateQuietPrompt({ quietPrompt: SYNC_PROMPT(done), responseLength: 800 });
+        const names = gauges().map((g) => `"${g.ad}": 0-${g.max}`).join(', ');
+        const raw = await ctx().generateQuietPrompt({ quietPrompt: SYNC_PROMPT(recent(), names), responseLength: 800 });
         const m = String(raw).match(/\{[\s\S]*\}/);
         if (!m) return;
-        const out = await call('sync', JSON.parse(m[0]));
-        console.log('[Daevrim] otomatik kayıt', out);
+        const a = JSON.parse(m[0]);
+        const out = [];
+        if (a.sahne && typeof a.sahne === 'object') out.push(run('sahne_guncelle', a.sahne));
+        if (a.oyuncu && typeof a.oyuncu === 'object') out.push(run('oyuncu_guncelle', a.oyuncu));
+        if (a.envanter && typeof a.envanter === 'object') out.push(run('envanter_guncelle', a.envanter));
+        for (const r of a.iliskiler ?? []) if (r?.ad) out.push(run('iliski_guncelle', r));
+        for (const e of a.olaylar ?? []) if (e?.baslik) out.push(run('olay_kaydet', e));
+        save('sync', { sonuç: out });
         count = 0;
     } catch (e) {
         console.warn('[Daevrim] otomatik kayıt başarısız', e);
@@ -94,16 +341,29 @@ async function sync() {
     }
 }
 
-const sent = new Set();
 const keyOf = (m, id) => `${m.send_date}-${id}-${m.swipe_id || 0}`;
 
-async function rewind(upto) {
+function snap(id) {
+    const m = ctx().chat[id];
+    if (!m || m.is_system || m.extra?.tool_invocations || !m.mes) return;
+    const snaps = meta().snaps;
+    const key = keyOf(m, id);
+    if (key in snaps) return;
+    snaps[key] = clone(st());
+    for (const k of Object.keys(snaps).slice(0, -150)) delete snaps[k];
+    ctx().saveMetadataDebounced();
+    if (!m.is_user && ++count >= EVERY) setTimeout(sync, 1500);
+}
+
+function rewind(upto) {
     const chat = ctx().chat;
-    const keys = [];
-    for (let i = Math.min(upto, chat.length - 1); i >= 0 && keys.length < 400; i--) keys.push(keyOf(chat[i], i));
-    const out = await call('rewind', { keys });
-    console.log('[Daevrim]', out);
+    const snaps = meta().snaps;
+    let hit = null;
+    for (let i = Math.min(upto, chat.length - 1); i >= 0 && !hit; i--) hit = snaps[keyOf(chat[i], i)] ?? null;
+    meta().s = hit ? clone(hit) : blank();
     count = 0;
+    ctx().saveMetadataDebounced();
+    refresh();
 }
 
 async function rewindHere(id) {
@@ -111,7 +371,7 @@ async function rewindHere(id) {
     const ok = await c.callGenericPopup('Bu mesajdan sonraki her şey silinecek ve Daevrim kaydı bu ana dönecek.', c.POPUP_TYPE.CONFIRM);
     if (!ok) return;
     if (id < c.chat.length - 1) await c.executeSlashCommandsWithOptions(`/cut ${id + 1}-${c.chat.length - 1}`);
-    await rewind(id);
+    rewind(id);
 }
 
 function buttons() {
@@ -125,76 +385,100 @@ function buttons() {
         box.prepend(b);
     });
 }
-async function logTurn(id) {
-    const m = ctx().chat[id];
-    if (!m || m.is_system || m.extra?.tool_invocations || !m.mes) return;
-    const key = keyOf(m, id);
-    if (sent.has(key)) return;
-    sent.add(key);
-    if (!m.is_user && ++count >= EVERY) setTimeout(sync, 1500);
-    try {
-        await fetch(`${URL}/tool/turn`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Daevrim': '1' },
-            body: JSON.stringify({ id: key, rol: m.is_user ? 'oyuncu' : 'gm', metin: m.mes }),
-        });
-    } catch { }
-}
 
-const esc = (s) => String(s ?? '—').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+const esc = (s) => String(s ?? '—').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const bar = (v, max = 100) => `<div class="d_bar"><span style="width:${Math.max(0, Math.min(100, (Number(v) || 0) / max * 100))}%"></span></div>`;
+const rows = (o) => Object.entries(o ?? {}).map(([x, v]) => `<div class="d_row">${esc(x)} %${esc(v)} ${bar(v)}</div>`).join('');
 
 let tab = 'durum';
 
-const bar = (v, max = 100) => `<div class="d_bar"><span style="width:${Math.max(0, Math.min(100, (Number(v) || 0) / max * 100))}%"></span></div>`;
-
-function views(s) {
-    const o = s.oyuncu;
-    const k = s.kartlar;
-    const stats = s.yetenekler ? Object.entries(s.yetenekler).filter(([x]) => x !== 'scale') : [];
+function views() {
+    const sc = scene();
+    const c = camp();
+    const p = c.oyuncu ?? {};
+    const g = gauges();
+    const stats = Object.entries(c.statlar ?? {}).filter(([x]) => x !== 'scale');
     return {
         durum: `
-<div class="d_sec"><b>${esc(s.tarih)}</b><br>${esc(s.yer)}<br><small>${esc(s.sahnedekiler.join(', '))}</small></div>
-<div class="d_sec"><b>${esc(o.ad)}</b> — ${esc(o.rütbe)}
-<div class="d_row">Sağlık ${esc(o.sağlık)}/10 ${bar(o.sağlık, 10)}</div>
-<div class="d_row">Enerji ${esc(o.enerji)}/10 ${bar(o.enerji, 10)}</div>
-<div class="d_row">Titan %${esc(o.titan_rezerv)} ${bar(o.titan_rezerv)}</div>
-${o.gaz != null ? `<div class="d_row">Gaz %${esc(o.gaz)} ${bar(o.gaz)}</div>` : ''}</div>
-<div class="d_sec"><b>Para</b> ${esc(s.para)}<br><b>Eşyalar</b> ${esc(s.üzerindekiler.join(', ') || '—')}</div>
-<div class="d_sec"><b>İlişkiler</b>${s.ilişkiler.map((r) => `<div><i>${esc(r.ad)}</i>: ${esc(r.durum)}</div>`).join('')}</div>
-<div class="d_sec"><b>Son olaylar</b>${s.olaylar.slice().reverse().map((e) => `<div><i>${esc(e.tarih)}</i> ${esc(e.başlık)}</div>`).join('') || '<div>—</div>'}</div>
-${s.bellek.length ? `<div class="d_sec"><b>Bellek</b>${s.bellek.map((b) => `<div>${esc(b)}</div>`).join('')}</div>` : ''}`,
+<div class="d_sec"><b>${esc(sc.tarih)}</b><br>${esc(sc.yer)}<br><small>${esc((sc.sahnedekiler ?? []).join(', '))}</small></div>
+<div class="d_sec"><b>${esc(p.ad)}</b>${p.rütbe ? ` — ${esc(p.rütbe)}` : ''}
+${g.map((x) => `<div class="d_row">${esc(x.ad)} ${esc(x.değer)}/${esc(x.max)} ${bar(x.değer, x.max)}</div>`).join('')}</div>
+<div class="d_sec"><b>Para</b> ${esc(moneyText())}<br><b>Eşyalar</b> ${esc(items().join(', ') || '—')}</div>
+<div class="d_sec"><b>İlişkiler</b>${relations().map((r) => `<div><i>${esc(r.ad)}</i>: ${esc(r.durum)}</div>`).join('') || '<div>—</div>'}</div>
+<div class="d_sec"><b>Son olaylar</b>${st().olaylar.slice(-8).reverse().map((e) => `<div><i>${esc(e.tarih)}</i> ${esc(e.başlık)}</div>`).join('') || '<div>—</div>'}</div>
+${meta().bellek.length ? `<div class="d_sec"><b>Bellek</b>${meta().bellek.map((b) => `<div>${esc(b)}</div>`).join('')}</div>` : ''}`,
         yetenek: `
-<div class="d_stats">${stats.map(([x, v]) => `<div class="d_stat"><small>${esc(x)}</small><b>${esc(v)}</b>${bar(v, s.yetenekler.scale || 20)}</div>`).join('')}</div>
-<div class="d_cards">${k.kartlar.map((c) => `<div class="d_card d_t_${esc(String(c.tier || '').toLowerCase())}"><div class="d_tier">${esc(c.tier)}</div><b>${esc(c.name)}</b>${c.level != null ? `<small>Seviye ${esc(c.level)}</small>` : ''}</div>`).join('')}</div>
-<div class="d_card d_titan"><b>${esc(k.titan.ad)}</b><small>Alındı: ${esc(k.titan.alındı)} · Önceki: ${esc(k.titan.önceki)}</small>
-<div class="d_row">Rezerv %${esc(k.titan.rezerv)} ${bar(k.titan.rezerv)}</div><small>Lanetin sonu: ${esc(k.titan.lanet_sonu)}</small>
-${Object.entries(k.titan_yetenekleri).map(([x, v]) => `<div class="d_row">${esc(x)} %${esc(v)} ${bar(v)}</div>`).join('')}</div>
-${Object.keys(k.gelişen).length ? `<div class="d_card"><b>Gelişen yetenekler</b>${Object.entries(k.gelişen).map(([x, v]) => `<div class="d_row">${esc(x)} %${esc(v)} ${bar(v)}</div>`).join('')}</div>` : ''}
-${k.ackerman ? `<div class="d_card"><b>Ackerman</b><small>${esc(k.ackerman)}</small></div>` : ''}
-${Object.keys(k.eğitim).length ? `<div class="d_sec"><b>Eğitim</b>${Object.entries(k.eğitim).map(([x, v]) => `<div><i>${esc(x)}</i>: ${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</div>`).join('')}</div>` : ''}`,
-        plan: s.planlar.map((p) => `<div class="d_plan d_${esc(p.durum)}"><div class="d_pst">${esc(p.durum)}</div><b>${esc(p.başlık)}</b>
-${p.sonraki ? `<div>→ ${esc(p.sonraki)}</div>` : ''}${p.kimler.length ? `<small>${esc(p.kimler.join(', '))}</small>` : ''}</div>`).join('') || '<div class="d_sec">Açık plan yok.</div>',
-        mektup: s.mektuplar.slice().reverse().map((m) => `<div class="d_paper"><div class="d_ptitle">${esc(m.başlık)}</div>
+${stats.length ? `<div class="d_stats">${stats.map(([x, v]) => `<div class="d_stat"><small>${esc(x)}</small><b>${esc(v)}</b>${bar(v, c.statlar.scale || 20)}</div>`).join('')}</div>` : ''}
+<div class="d_cards">${(c.kartlar ?? []).map((k) => `<div class="d_card d_t_${esc(fold(k.nadirlik))}"><div class="d_tier">${esc(k.nadirlik)}</div><b>${esc(k.ad)}</b>${k.seviye != null ? `<small>Seviye ${esc(k.seviye)}</small>` : ''}${k.açıklama ? `<small>${esc(k.açıklama)}</small>` : ''}</div>`).join('')}</div>
+${(c.güçler ?? []).map((x, i) => `<div class="d_card ${i === 0 ? 'd_titan' : ''}"><b>${esc(x.ad)}</b>${(x.satırlar ?? []).map((l) => `<small>${esc(l)}</small>`).join('')}
+${x.ölçer ? (() => { const m = g.find((y) => same(y.ad, x.ölçer)); return m ? `<div class="d_row">${esc(m.ad)} ${esc(m.değer)}/${esc(m.max)} ${bar(m.değer, m.max)}</div>` : ''; })() : ''}${rows(x.çubuklar)}</div>`).join('')}
+${Object.keys(c.eğitim ?? {}).length ? `<div class="d_sec"><b>Eğitim</b>${Object.entries(c.eğitim).map(([x, v]) => `<div><i>${esc(x)}</i>: ${esc(v)}</div>`).join('')}</div>` : ''}`,
+        plan: plans().map((x) => `<div class="d_plan d_${esc(x.durum)}"><div class="d_pst">${esc(x.durum)}</div><b>${esc(x.başlık)}</b>
+${x.sonraki ? `<div>→ ${esc(x.sonraki)}</div>` : ''}${x.kimler?.length ? `<small>${esc(x.kimler.join(', '))}</small>` : ''}</div>`).join('') || '<div class="d_sec">Açık plan yok.</div>',
+        mektup: letters().slice().reverse().map((m) => `<div class="d_paper"><div class="d_ptitle">${esc(m.başlık)}</div>
 ${m.kimden || m.kime ? `<small>${m.kimden ? 'Kimden: ' + esc(m.kimden) : ''} ${m.kime ? 'Kime: ' + esc(m.kime) : ''}</small>` : ''}
 ${m.tarih ? `<small>${esc(m.tarih)}</small>` : ''}<div class="d_ptext">${esc(m.metin || '—')}</div></div>`).join('') || '<div class="d_sec">Mektup yok.</div>',
+        kampanya: `
+<div class="d_sec"><b>${esc(c.ad ?? 'Kampanya yok')}</b><br><small>${(c.kişiler ?? []).length} kişi · ${(c.geçmiş ?? []).length} geçmiş olay · ${items().length} eşya</small></div>
+<div class="d_btns"><span class="menu_button" data-act="import">İçe aktar</span><span class="menu_button" data-act="export">Dışa aktar</span><span class="menu_button" data-act="edit">Düzenle</span><span class="menu_button" data-act="reset">Kaydı sıfırla</span></div>
+<input type="file" accept=".json" id="daevrim_file" hidden>`,
     };
 }
 
-async function refresh() {
+function setCamp(data) {
+    const key = campKey();
+    if (!key) return;
+    settings().kampanyalar[key] = data;
+    ctx().saveSettingsDebounced();
+    refresh();
+}
+
+async function act(name) {
+    const c = ctx();
+    if (!campKey()) return toastr.warning('Önce bir karakter sohbeti aç.');
+    if (name === 'import') return document.getElementById('daevrim_file').click();
+    if (name === 'export') {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([JSON.stringify(camp(), null, 1)], { type: 'application/json' }));
+        a.download = 'daevrim-kampanya.json';
+        a.click();
+        return;
+    }
+    if (name === 'edit') {
+        const text = await c.callGenericPopup('Kampanya JSON', c.POPUP_TYPE.INPUT, JSON.stringify(camp(), null, 1), { rows: 20, wide: true, large: true });
+        if (text == null || text === false) return;
+        try { setCamp(JSON.parse(text)); } catch (e) { toastr.error('JSON hatalı: ' + e.message); }
+        return;
+    }
+    if (name === 'reset') {
+        if (!await c.callGenericPopup('Bu sohbetteki Daevrim kaydı kampanyanın başlangıç durumuna dönecek.', c.POPUP_TYPE.CONFIRM)) return;
+        meta().s = blank();
+        meta().snaps = {};
+        c.saveMetadataDebounced();
+        refresh();
+    }
+}
+
+function refresh() {
     const el = document.getElementById('daevrim_body');
     if (!el) return;
-    try {
-        const s = await (await fetch(`${URL}/state`)).json();
-        el.innerHTML = views(s)[tab];
-    } catch {
-        el.innerHTML = '<div class="d_sec">Daevrim köprüsü kapalı.</div>';
+    if (!ctx().chatId && !campKey()) {
+        el.innerHTML = '<div class="d_sec">Sohbet açık değil.</div>';
+        return;
     }
+    el.innerHTML = views()[tab];
+    el.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => act(b.dataset.act)));
+    el.querySelector('#daevrim_file')?.addEventListener('change', async (e) => {
+        const f = e.target.files[0];
+        if (!f) return;
+        try { setCamp(JSON.parse(await f.text())); toastr.success('Kampanya yüklendi.'); } catch (err) { toastr.error('JSON hatalı: ' + err.message); }
+    });
 }
 
 function panel() {
     const box = document.createElement('div');
     box.id = 'daevrim_panel';
-    box.innerHTML = `<div id="daevrim_head">Daevrim</div><div id="daevrim_tabs">${[['durum', 'Durum'], ['yetenek', 'Yetenekler'], ['plan', 'Planlar'], ['mektup', 'Mektuplar']].map(([k, v]) => `<span data-tab="${k}" class="${k === tab ? 'on' : ''}">${v}</span>`).join('')}</div><div id="daevrim_body"></div>`;
+    box.innerHTML = `<div id="daevrim_head">Daevrim</div><div id="daevrim_tabs">${[['durum', 'Durum'], ['yetenek', 'Yetenekler'], ['plan', 'Planlar'], ['mektup', 'Mektuplar'], ['kampanya', 'Kampanya']].map(([k, v]) => `<span data-tab="${k}" class="${k === tab ? 'on' : ''}">${v}</span>`).join('')}</div><div id="daevrim_body"></div>`;
     document.body.appendChild(box);
     box.querySelectorAll('#daevrim_tabs span').forEach((x) => x.addEventListener('click', () => {
         tab = x.dataset.tab;
@@ -205,7 +489,7 @@ function panel() {
     document.getElementById('daevrim_head').addEventListener('click', () => {
         box.classList.toggle('open');
         localStorage.setItem('daevrim_open', box.classList.contains('open') ? '1' : '0');
-        if (box.classList.contains('open')) refresh();
+        refresh();
     });
 }
 
@@ -214,19 +498,18 @@ jQuery(() => {
     registerTools();
     panel();
     eventSource.on(eventTypes.GENERATION_AFTER_COMMANDS, inject);
-    eventSource.on(eventTypes.MESSAGE_SENT, logTurn);
-    eventSource.on(eventTypes.MESSAGE_RECEIVED, logTurn);
-    eventSource.on(eventTypes.CHAT_CHANGED, () => { refresh(); setTimeout(buttons, 500); });
+    eventSource.on(eventTypes.MESSAGE_SENT, snap);
+    eventSource.on(eventTypes.MESSAGE_RECEIVED, snap);
+    eventSource.on(eventTypes.CHAT_CHANGED, () => { count = 0; refresh(); setTimeout(buttons, 500); });
     eventSource.on(eventTypes.USER_MESSAGE_RENDERED, buttons);
     eventSource.on(eventTypes.CHARACTER_MESSAGE_RENDERED, buttons);
     eventSource.on(eventTypes.MORE_MESSAGES_LOADED, buttons);
     eventSource.on(eventTypes.MESSAGE_DELETED, (n) => rewind(n - 1));
     eventSource.on(eventTypes.MESSAGE_SWIPED, (id) => rewind(id));
-    eventSource.on(eventTypes.GENERATION_STARTED, async (type, _o, dry) => {
+    eventSource.on(eventTypes.GENERATION_STARTED, (type, _o, dry) => {
         if (dry || type !== 'regenerate') return;
         const chat = ctx().chat;
-        await rewind(chat.length - 1 - (chat.at(-1)?.is_user ? 0 : 1));
+        rewind(chat.length - 1 - (chat.at(-1)?.is_user ? 0 : 1));
     });
     refresh();
-    setInterval(() => document.getElementById('daevrim_panel')?.classList.contains('open') && refresh(), 15000);
 });

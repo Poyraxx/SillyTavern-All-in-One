@@ -36,3 +36,4 @@
 .d_ptitle { font-weight: bold; border-bottom: 1px solid #b8a57a; margin-bottom: 4px; }
 .d_ptext { white-space: pre-wrap; margin-top: 4px; }
 .daevrim_rw { order: -1; }
+.d_btns { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
