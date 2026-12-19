@@ -114,6 +114,7 @@ function contextText() {
     if (p.length) lines.push('Açık planlar: ' + p.map((x) => x.başlık + (x.sonraki ? ` → ${x.sonraki}` : '')).join(' | '));
     if (st().olaylar.length) lines.push('Bu sohbette yaşananlar: ' + st().olaylar.slice(-12).map((e) => `${e.tarih ?? ''} ${e.başlık}: ${e.açıklama}`).join(' | '));
     if (meta().bellek.length) lines.push('Oyuncunun kalıcı istekleri: ' + meta().bellek.join(' | '));
+    lines.push('Sonucu belirsiz ve önemli bir girişimde (tırmanma, kaçma, ikna, savaş, gizlenme vb.) önce zar_at aracını çağır, sonucu ona göre anlat. Zar sayısı, bonus veya sonuç uydurma; kartı motor gösterir.');
     lines.push('Geçmişte ne olduğundan emin değilsen gecmis_ara ile kayda bak. Sahne, para, eşya, ölçerler, ilişki, plan, mektup veya önemli olay değiştiğinde ilgili güncelleme aracını çağır. Araç kullandığını anlatıda belirtme.');
     return lines.join('\n');
 }
@@ -234,6 +235,31 @@ const T = {
         save('plan_guncelle', a);
         return 'Plan kaydedildi.';
     },
+    zar_at(a) {
+        const c = camp();
+        const parts = [];
+        if (a.stat) {
+            const k = Object.keys(c.statlar ?? {}).find((x) => x !== 'scale' && same(x, a.stat));
+            if (!k) return `'${a.stat}' diye bir stat yok. Statlar: ${Object.keys(c.statlar ?? {}).filter((x) => x !== 'scale').join(', ') || 'yok'}. Zar atılmadı.`;
+            parts.push({ kaynak: k, değer: Math.floor((Number(c.statlar[k]) - 10) / 2) });
+        }
+        const names = [...(c.kartlar ?? []).map((x) => x.ad), ...(c.güçler ?? []).map((x) => x.ad), ...Object.keys(c.eğitim ?? {})];
+        for (const b of a.bonuslar ?? []) {
+            const n = names.find((x) => fold(x).includes(fold(b.kaynak)) || fold(b.kaynak).includes(fold(x)));
+            if (!n) return `'${b.kaynak}' oyuncunun yeteneklerinde yok. Yetenekler: ${names.join(', ')}. Zar atılmadı.`;
+            const v = Math.round(Number(b.deger) || 0);
+            if (Math.abs(v) > 5) return 'Bir yetenek bonusu en fazla +5 olabilir. Zar atılmadı.';
+            parts.push({ kaynak: n, değer: v });
+        }
+        const zor = a.zorluk == null ? null : Math.round(Number(a.zorluk));
+        if (zor != null && !(zor >= 1 && zor <= 30)) return 'Zorluk 1-30 arası olmalı. Zar atılmadı.';
+        const zar = d20();
+        const toplam = zar + parts.reduce((x, y) => x + y.değer, 0);
+        const sonuç = zar === 20 ? 'Kritik başarı' : zar === 1 ? 'Kritik başarısızlık' : zor == null ? null : toplam >= zor ? 'Başarılı' : 'Başarısız';
+        const r = { neden: cut(a.neden, 120), zar, bonuslar: parts, toplam, zorluk: zor, sonuç };
+        pending.push(r);
+        return `D20 = ${zar}, toplam ${toplam}${zor != null ? `, zorluk ${zor}` : ''}${sonuç ? `: ${sonuç}` : ''}. Sonucu buna göre anlat; sayıları metne yazma, kart gösteriliyor. Sonuç değiştirilemez, aynı girişim için tekrar zar atma.`;
+    },
     hatirla(a) {
         if (!a.metin) return 'Metin gerekli.';
         meta().bellek.push(cut(a.metin, 300));
@@ -267,9 +293,52 @@ const TOOLS = [
         obj({ baslik: str, kimden: str, kime: str, metin: str }, ['baslik', 'metin'])],
     ['plan_guncelle', 'Plan', 'Oyuncu bir plan yaptığında, plan değiştiğinde veya tamamlandığında kaydeder. Tamamlandıysa bitti=true ver.',
         obj({ baslik: str, sonraki: { type: 'string', description: 'Sıradaki adım' }, bitti: { type: 'boolean' } }, ['baslik'])],
+    ['zar_at', 'Zar', 'Sonucu belirsiz ve önemli bir girişimde gerçek D20 atar. stat: girişime uyan stat (örn. DEX çeviklik, STR güç). bonuslar: yalnız gerçekten işe yarayan yetenek kartı/güç/eğitim ve bonusu (en fazla +5). Zorluk 5 kolay, 10 orta, 15 zor, 20 çok zor, 25 neredeyse imkânsız.',
+        obj({ neden: { type: 'string', description: 'Ne deneniyor' }, stat: str, bonuslar: { type: 'array', items: obj({ kaynak: str, deger: { type: 'integer' } }, ['kaynak', 'deger']) }, zorluk: { type: 'integer' } }, ['neden'])],
     ['hatirla', 'Bellek', 'Oyuncu kalıcı bir kural veya tercih belirttiğinde (oyun dışı, parantez içinde) kaydeder.',
         obj({ metin: str }, ['metin'])],
 ];
+
+const pending = [];
+
+function d20() {
+    const b = new Uint32Array(1);
+    const lim = Math.floor(0x100000000 / 20) * 20;
+    do crypto.getRandomValues(b); while (b[0] >= lim);
+    return b[0] % 20 + 1;
+}
+
+function attach(id) {
+    const m = ctx().chat[id];
+    if (!pending.length || !m || m.is_user || m.extra?.tool_invocations) return;
+    m.extra ??= {};
+    m.extra.daevrim_zar = pending.splice(0);
+    if (m.swipe_info?.[m.swipe_id ?? 0]) m.swipe_info[m.swipe_id ?? 0].extra = clone(m.extra);
+    ctx().saveChat();
+}
+
+function diceCard(r) {
+    const tone = /başarılı/i.test(r.sonuç ?? '') ? 'ok' : /başarısız/i.test(r.sonuç ?? '') ? 'bad' : '';
+    const bon = r.bonuslar.map((b) => `<span class="d_dchip">${esc(b.kaynak)} ${b.değer >= 0 ? '+' : ''}${b.değer}</span>`).join('');
+    return `<div class="d_dice ${tone}"><div class="d_drow"><i class="fa-solid fa-dice-d20"></i><b>D20: ${r.zar}</b>${r.bonuslar.length ? `<span class="d_dsum">= ${r.toplam}</span>` : ''}${r.zorluk != null ? `<span class="d_dsep">·</span><span>Zorluk: ${r.zorluk}</span>` : ''}${r.sonuç ? `<span class="d_dsep">·</span><span class="d_dres">${esc(r.sonuç)}</span>` : ''}</div>${r.neden || bon ? `<div class="d_dsub">${esc(r.neden || '')}${bon}</div>` : ''}</div>`;
+}
+
+function dice() {
+    const chat = ctx().chat;
+    document.querySelectorAll('#chat .mes').forEach((el) => {
+        const rolls = chat[Number(el.getAttribute('mesid'))]?.extra?.daevrim_zar;
+        const old = el.querySelector('.d_dicebox');
+        const html = rolls?.length ? rolls.map(diceCard).join('') : '';
+        if (old?.dataset.h === html) return;
+        old?.remove();
+        if (!html) return;
+        const box = document.createElement('div');
+        box.className = 'd_dicebox';
+        box.dataset.h = html;
+        box.innerHTML = html;
+        el.querySelector('.mes_text')?.before(box);
+    });
+}
 
 function run(name, args) {
     try {
@@ -375,6 +444,7 @@ async function rewindHere(id) {
 }
 
 function buttons() {
+    dice();
     document.querySelectorAll('#chat .mes').forEach((el) => {
         const box = el.querySelector('.extraMesButtons');
         if (!box || box.querySelector('.daevrim_rw')) return;
@@ -499,15 +569,18 @@ jQuery(() => {
     panel();
     eventSource.on(eventTypes.GENERATION_AFTER_COMMANDS, inject);
     eventSource.on(eventTypes.MESSAGE_SENT, snap);
-    eventSource.on(eventTypes.MESSAGE_RECEIVED, snap);
+    eventSource.on(eventTypes.MESSAGE_RECEIVED, (id) => { attach(id); snap(id); });
     eventSource.on(eventTypes.CHAT_CHANGED, () => { count = 0; refresh(); setTimeout(buttons, 500); });
     eventSource.on(eventTypes.USER_MESSAGE_RENDERED, buttons);
     eventSource.on(eventTypes.CHARACTER_MESSAGE_RENDERED, buttons);
     eventSource.on(eventTypes.MORE_MESSAGES_LOADED, buttons);
     eventSource.on(eventTypes.MESSAGE_DELETED, (n) => rewind(n - 1));
-    eventSource.on(eventTypes.MESSAGE_SWIPED, (id) => rewind(id));
+    eventSource.on(eventTypes.MESSAGE_SWIPED, (id) => { rewind(id); setTimeout(dice, 50); });
+    eventSource.on(eventTypes.MESSAGE_UPDATED, () => setTimeout(dice, 50));
     eventSource.on(eventTypes.GENERATION_STARTED, (type, _o, dry) => {
-        if (dry || type !== 'regenerate') return;
+        if (dry) return;
+        pending.length = 0;
+        if (type !== 'regenerate') return;
         const chat = ctx().chat;
         rewind(chat.length - 1 - (chat.at(-1)?.is_user ? 0 : 1));
     });

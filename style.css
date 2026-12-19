@@ -37,3 +37,13 @@
 .d_ptext { white-space: pre-wrap; margin-top: 4px; }
 .daevrim_rw { order: -1; }
 .d_btns { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+.d_dicebox { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 10px; }
+.d_dice { border: 1px solid var(--SmartThemeBorderColor); border-radius: 14px; padding: 10px 14px; background: color-mix(in srgb, var(--SmartThemeBlurTintColor) 70%, #000 30%); max-width: 520px; }
+.d_drow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 1.05em; }
+.d_drow i { font-size: 1.3em; opacity: .85; }
+.d_dsum { font-weight: 600; }
+.d_dsep { opacity: .5; }
+.d_dice.ok .d_dres { color: #4ade80; font-weight: 600; }
+.d_dice.bad .d_dres { color: #f87171; font-weight: 600; }
+.d_dsub { margin-top: 6px; font-size: .85em; opacity: .8; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.d_dchip { border: 1px solid var(--SmartThemeBorderColor); border-radius: 999px; padding: 1px 8px; }
