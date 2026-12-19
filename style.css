@@ -1,0 +1,38 @@
+#daevrim_panel { position: fixed; top: 60px; right: 0; z-index: 3000; width: 34px; max-height: 80vh; background: var(--SmartThemeBlurTintColor); border: 1px solid var(--SmartThemeBorderColor); border-radius: 8px 0 0 8px; overflow: hidden; font-size: 0.85em; backdrop-filter: blur(var(--SmartThemeBlurStrength)); }
+#daevrim_panel.open { width: 320px; overflow-y: auto; }
+#daevrim_head { cursor: pointer; padding: 6px 8px; font-weight: bold; writing-mode: vertical-rl; }
+#daevrim_panel.open #daevrim_head { writing-mode: horizontal-tb; border-bottom: 1px solid var(--SmartThemeBorderColor); }
+#daevrim_body { display: none; padding: 6px 10px; }
+#daevrim_panel.open #daevrim_body { display: block; }
+.d_sec { margin: 6px 0; padding-bottom: 6px; border-bottom: 1px dashed var(--SmartThemeBorderColor); }
+#daevrim_panel.open { width: 360px; }
+#daevrim_tabs { display: none; gap: 4px; padding: 4px 6px; border-bottom: 1px solid var(--SmartThemeBorderColor); }
+#daevrim_panel.open #daevrim_tabs { display: flex; }
+#daevrim_tabs span { cursor: pointer; padding: 2px 8px; border-radius: 10px; opacity: 0.7; }
+#daevrim_tabs span.on { background: var(--SmartThemeQuoteColor); color: #111; opacity: 1; }
+.d_row { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
+.d_bar { flex: 1; height: 6px; background: rgba(255,255,255,0.12); border-radius: 3px; overflow: hidden; }
+.d_bar span { display: block; height: 100%; background: linear-gradient(90deg, #c9a24a, #e8d08a); }
+.d_stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 6px 0; }
+.d_stat { text-align: center; padding: 4px; border: 1px solid var(--SmartThemeBorderColor); border-radius: 6px; }
+.d_stat b { display: block; font-size: 1.3em; }
+.d_cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin: 6px 0; }
+.d_card { position: relative; min-width: 0; overflow-wrap: anywhere; padding: 8px; border-radius: 8px; border: 1px solid #c9a24a; background: linear-gradient(160deg, rgba(201,162,74,0.18), rgba(0,0,0,0.25)); margin-bottom: 6px; }
+.d_card small { display: block; opacity: 0.8; }
+.d_card > b { display: block; }
+.d_tier { display: table; font-size: 0.72em; padding: 0 6px; margin-bottom: 3px; border-radius: 6px; border: 1px solid currentColor; color: #e8d08a; }
+.d_t_common { border-color: #9a9a9a; background: linear-gradient(160deg, rgba(154,154,154,0.18), rgba(0,0,0,0.25)); } .d_t_common .d_tier { color: #c8c8c8; }
+.d_t_rare { border-color: #4a8fd9; background: linear-gradient(160deg, rgba(74,143,217,0.2), rgba(0,0,0,0.25)); } .d_t_rare .d_tier { color: #8cc0f5; }
+.d_t_epic { border-color: #9b5de5; background: linear-gradient(160deg, rgba(155,93,229,0.22), rgba(0,0,0,0.25)); } .d_t_epic .d_tier { color: #c9a6f5; }
+.d_t_legendary { border-color: #e8902a; background: linear-gradient(160deg, rgba(232,144,42,0.22), rgba(0,0,0,0.25)); } .d_t_legendary .d_tier { color: #f5bd6e; }
+.d_t_signature { border-color: #e0c050; background: linear-gradient(160deg, rgba(224,192,80,0.28), rgba(120,40,30,0.3)); box-shadow: 0 0 6px rgba(224,192,80,0.4); } .d_t_signature .d_tier { color: #ffe08a; }
+.d_t_mythic { border-color: #e04a6a; background: linear-gradient(160deg, rgba(224,74,106,0.22), rgba(0,0,0,0.25)); } .d_t_mythic .d_tier { color: #f590a6; }
+.d_titan { border-color: #b5523b; background: linear-gradient(160deg, rgba(181,82,59,0.25), rgba(0,0,0,0.25)); }
+.d_plan { padding: 6px 8px; margin: 6px 0; border-left: 3px solid #c9a24a; background: rgba(255,255,255,0.04); border-radius: 4px; }
+.d_plan.d_ACTIVE { border-left-color: #6fbf73; } .d_plan.d_PLANNED { border-left-color: #6fa8dc; } .d_plan.d_ST { border-left-color: #e08ad0; }
+.d_pst { float: right; font-size: 0.75em; opacity: 0.7; }
+.d_paper { margin: 8px 2px; padding: 10px 12px; color: #3b2f1e; background: #efe2c2; border-radius: 3px; box-shadow: 0 2px 6px rgba(0,0,0,0.5); font-family: Georgia, serif; transform: rotate(-0.4deg); }
+.d_paper small { display: block; color: #6b5838; }
+.d_ptitle { font-weight: bold; border-bottom: 1px solid #b8a57a; margin-bottom: 4px; }
+.d_ptext { white-space: pre-wrap; margin-top: 4px; }
+.daevrim_rw { order: -1; }
