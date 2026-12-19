@@ -22,7 +22,7 @@ function camp() {
     return settings().kampanyalar[campKey()] ?? {};
 }
 
-const blank = () => ({ sahne: {}, ölçer: {}, para: {}, para_net: {}, eklenen: [], çıkan: [], ilişki: {}, olaylar: [], mektuplar: [], planlar: [], biten: [], log: [] });
+const blank = () => ({ sahne: {}, ölçer: {}, para: {}, para_net: {}, eklenen: [], çıkan: [], ilişki: {}, olaylar: [], mektuplar: [], planlar: [], biten: [], log: [], gizli: { plan: [], biten: [], kişiler: {} } });
 
 function meta() {
     const m = ctx().chatMetadata;
@@ -31,6 +31,32 @@ function meta() {
 }
 
 const st = () => meta().s;
+
+function secret() {
+    const g = camp().gizli ?? {};
+    const o = st().gizli ??= { plan: [], biten: [], kişiler: {} };
+    const done = o.biten.map(fold);
+    return {
+        plan: [...(g.plan ?? []), ...o.plan].filter((x) => !done.includes(fold(x))),
+        sırlar: g.sırlar ?? [],
+        bilgi: g.bilgi ?? [],
+        kişiler: { ...(g.kişiler ?? {}), ...o.kişiler },
+    };
+}
+
+function gmText() {
+    const g = secret();
+    const here = (scene().sahnedekiler ?? []).map((x) => person(x)?.ad ?? x);
+    const lines = [];
+    if (g.plan.length) lines.push('İleride olacaklar ve plot twistler: ' + g.plan.map((x) => cut(x, 300)).join(' | '));
+    if (g.sırlar.length) lines.push('Çözülmemiş sırlar: ' + g.sırlar.map((x) => cut(x, 300)).join(' | '));
+    const know = g.bilgi.filter((b) => b.bilenler?.some((x) => here.some((y) => same(x, y))));
+    if (know.length) lines.push('Kim neyi biliyor: ' + know.map((b) => `${cut(b.bilgi, 200)} (bilenler: ${b.bilenler.join(', ')})`).join(' | '));
+    const npc = Object.entries(g.kişiler).filter(([ad]) => here.some((y) => same(ad, y) || fold(y).includes(fold(ad))));
+    if (npc.length) lines.push('Sahnedekilerin gizli hedefleri: ' + npc.map(([ad, v]) => `${ad}: ${cut(v, 300)}`).join(' | '));
+    if (!lines.length) return '[GM planı boş. Arka planda kurulacak; şimdilik sahneye ve kayda göre anlat.]';
+    return cut(['[GM\'e özel plan. Oyuncuya asla doğrudan söyleme, ima ederek, ipucu ve sonuç olarak sahneye yerleştir. Bir NPC yalnız bildiğini bilir. Oyuncunun seçimi planı değiştirebilir; planı zorla dayatma.]', ...lines].join('\n'), 4000);
+}
 
 function save(tool, args) {
     const s = st();
@@ -113,6 +139,7 @@ function contextText() {
     const p = plans().filter((x) => x.durum === 'ST' || x.durum === 'ACTIVE');
     if (p.length) lines.push('Açık planlar: ' + p.map((x) => x.başlık + (x.sonraki ? ` → ${x.sonraki}` : '')).join(' | '));
     if (st().olaylar.length) lines.push('Bu sohbette yaşananlar: ' + st().olaylar.slice(-12).map((e) => `${e.tarih ?? ''} ${e.başlık}: ${e.açıklama}`).join(' | '));
+    lines.push(gmText());
     if (meta().bellek.length) lines.push('Oyuncunun kalıcı istekleri: ' + meta().bellek.join(' | '));
     lines.push('Sonucu belirsiz ve önemli bir girişimde (tırmanma, kaçma, ikna, savaş, gizlenme vb.) önce zar_at aracını çağır, sonucu ona göre anlat. Zar sayısı, bonus veya sonuç uydurma; kartı motor gösterir.');
     lines.push('Geçmişte ne olduğundan emin değilsen gecmis_ara ile kayda bak. Sahne, para, eşya, ölçerler, ilişki, plan, mektup veya önemli olay değiştiğinde ilgili güncelleme aracını çağır. Araç kullandığını anlatıda belirtme.');
@@ -380,6 +407,40 @@ Sadece sohbette gerçekten olan değişiklikleri yaz. Değişmeyen alanı null v
 Bu değişiklikler zaten kaydedildi, tekrar yazma:
 ${done || 'yok'}`;
 
+const PLAN_EVERY = 10;
+let planCount = 0;
+let planning = false;
+
+const PLAN_PROMPT = (cur) => `[OOC: Bu gizli bir GM planlama görevidir. Oyuncu bunu görmez. Hikâyeye devam etme.]
+Kampanyanın dünyasına, karakterlerine ve şimdiye kadarki olaylara bakarak ileride olacakları planla. Yalnızca JSON döndür:
+{"yeni_plan": ["ileride olacak olay veya plot twist, ne zaman/nasıl ortaya çıkacağıyla"], "biten": ["gerçekleşen veya artık imkânsız olan plan maddesi, aynen"], "kişiler": {"NPC adı": "gizli hedefi, sırrı veya oyuncudan sakladığı plan"}}
+Kurallar: En fazla 3 yeni madde. Dünyanın kurallarıyla ve kayıtla çelişme. Oyuncunun seçimlerine yer bırak; sonucu zorlama. Twistler önceden ipucu verilebilecek türden olsun. Reşit olmayan karakterlerle cinsel içerik yok. Değişiklik yoksa boş listeler döndür.
+Mevcut plan:
+${cur || 'boş'}`;
+
+async function planAhead() {
+    if (planning || syncing || !campKey()) return;
+    planning = true;
+    try {
+        const g = secret();
+        const cur = [...g.plan.map((x) => '- ' + x), ...Object.entries(g.kişiler).map(([a, v]) => `- ${a}: ${v}`)].join('\n');
+        const raw = await ctx().generateQuietPrompt({ quietPrompt: PLAN_PROMPT(cur), responseLength: 4000 });
+        const m = String(raw).match(/\{[\s\S]*\}/);
+        if (!m) return;
+        const a = JSON.parse(m[0]);
+        const o = st().gizli ??= { plan: [], biten: [], kişiler: {} };
+        for (const x of (a.biten ?? []).slice(0, 6)) if (g.plan.some((y) => same(x, y))) o.biten.push(cut(x, 400));
+        for (const x of (a.yeni_plan ?? []).slice(0, 3)) if (x && !g.plan.some((y) => same(x, y))) o.plan.push(cut(x, 400));
+        for (const [ad, v] of Object.entries(a.kişiler ?? {}).slice(0, 6)) if (ad && v) o.kişiler[person(ad)?.ad ?? cut(ad, 60)] = cut(v, 400);
+        planCount = 0;
+        ctx().saveMetadataDebounced();
+    } catch (e) {
+        console.warn('[Daevrim] GM planı güncellenemedi', e);
+    } finally {
+        planning = false;
+    }
+}
+
 function recent() {
     const log = st().log;
     const mark = log.map((e) => e.tool).lastIndexOf('sync');
@@ -391,7 +452,7 @@ async function sync() {
     syncing = true;
     try {
         const names = gauges().map((g) => `"${g.ad}": 0-${g.max}`).join(', ');
-        const raw = await ctx().generateQuietPrompt({ quietPrompt: SYNC_PROMPT(recent(), names), responseLength: 800 });
+        const raw = await ctx().generateQuietPrompt({ quietPrompt: SYNC_PROMPT(recent(), names), responseLength: 3000 });
         const m = String(raw).match(/\{[\s\S]*\}/);
         if (!m) return;
         const a = JSON.parse(m[0]);
@@ -421,7 +482,10 @@ function snap(id) {
     snaps[key] = clone(st());
     for (const k of Object.keys(snaps).slice(0, -150)) delete snaps[k];
     ctx().saveMetadataDebounced();
-    if (!m.is_user && ++count >= EVERY) setTimeout(sync, 1500);
+    if (m.is_user) return;
+    planCount++;
+    if (++count >= EVERY) setTimeout(sync, 1500);
+    else if (planCount >= PLAN_EVERY || (planCount >= 1 && !secret().plan.length)) setTimeout(planAhead, 1500);
 }
 
 function rewind(upto) {
@@ -431,6 +495,7 @@ function rewind(upto) {
     for (let i = Math.min(upto, chat.length - 1); i >= 0 && !hit; i--) hit = snaps[keyOf(chat[i], i)] ?? null;
     meta().s = hit ? clone(hit) : blank();
     count = 0;
+    planCount = 0;
     ctx().saveMetadataDebounced();
     refresh();
 }
@@ -489,8 +554,8 @@ ${x.sonraki ? `<div>→ ${esc(x.sonraki)}</div>` : ''}${x.kimler?.length ? `<sma
 ${m.kimden || m.kime ? `<small>${m.kimden ? 'Kimden: ' + esc(m.kimden) : ''} ${m.kime ? 'Kime: ' + esc(m.kime) : ''}</small>` : ''}
 ${m.tarih ? `<small>${esc(m.tarih)}</small>` : ''}<div class="d_ptext">${esc(m.metin || '—')}</div></div>`).join('') || '<div class="d_sec">Mektup yok.</div>',
         kampanya: `
-<div class="d_sec"><b>${esc(c.ad ?? 'Kampanya yok')}</b><br><small>${(c.kişiler ?? []).length} kişi · ${(c.geçmiş ?? []).length} geçmiş olay · ${items().length} eşya</small></div>
-<div class="d_btns"><span class="menu_button" data-act="import">İçe aktar</span><span class="menu_button" data-act="export">Dışa aktar</span><span class="menu_button" data-act="edit">Düzenle</span><span class="menu_button" data-act="reset">Kaydı sıfırla</span></div>
+<div class="d_sec"><b>${esc(c.ad ?? 'Kampanya yok')}</b><br><small>${(c.kişiler ?? []).length} kişi · ${(c.geçmiş ?? []).length} geçmiş olay · ${items().length} eşya</small><br><small>Gizli GM planı: ${secret().plan.length} madde, ${Object.keys(secret().kişiler).length} NPC sırrı (içeriği gösterilmez)</small></div>
+<div class="d_btns"><span class="menu_button" data-act="import">İçe aktar</span><span class="menu_button" data-act="export">Dışa aktar</span><span class="menu_button" data-act="edit">Düzenle</span><span class="menu_button" data-act="reset">Kaydı sıfırla</span><span class="menu_button" data-act="plan">GM planını güncelle</span></div>
 <input type="file" accept=".json" id="daevrim_file" hidden>`,
     };
 }
@@ -515,10 +580,18 @@ async function act(name) {
         return;
     }
     if (name === 'edit') {
-        const text = await c.callGenericPopup('Kampanya JSON', c.POPUP_TYPE.INPUT, JSON.stringify(camp(), null, 1), { rows: 20, wide: true, large: true });
+        const { gizli, ...open } = camp();
+        const text = await c.callGenericPopup('Kampanya JSON (gizli GM planı spoiler olmasın diye burada yok, korunur)', c.POPUP_TYPE.INPUT, JSON.stringify(open, null, 1), { rows: 20, wide: true, large: true });
         if (text == null || text === false) return;
-        try { setCamp(JSON.parse(text)); } catch (e) { toastr.error('JSON hatalı: ' + e.message); }
+        try { setCamp({ ...JSON.parse(text), ...(gizli ? { gizli } : {}) }); } catch (e) { toastr.error('JSON hatalı: ' + e.message); }
         return;
+    }
+    if (name === 'plan') {
+        toastr.info('GM planı arka planda güncelleniyor.');
+        const n = secret().plan.length;
+        await planAhead();
+        refresh();
+        return toastr.success(`GM planı: ${secret().plan.length} madde (${secret().plan.length - n >= 0 ? '+' : ''}${secret().plan.length - n}).`);
     }
     if (name === 'reset') {
         if (!await c.callGenericPopup('Bu sohbetteki Daevrim kaydı kampanyanın başlangıç durumuna dönecek.', c.POPUP_TYPE.CONFIRM)) return;
@@ -570,7 +643,7 @@ jQuery(() => {
     eventSource.on(eventTypes.GENERATION_AFTER_COMMANDS, inject);
     eventSource.on(eventTypes.MESSAGE_SENT, snap);
     eventSource.on(eventTypes.MESSAGE_RECEIVED, (id) => { attach(id); snap(id); });
-    eventSource.on(eventTypes.CHAT_CHANGED, () => { count = 0; refresh(); setTimeout(buttons, 500); });
+    eventSource.on(eventTypes.CHAT_CHANGED, () => { count = 0; planCount = 0; refresh(); setTimeout(buttons, 500); });
     eventSource.on(eventTypes.USER_MESSAGE_RENDERED, buttons);
     eventSource.on(eventTypes.CHARACTER_MESSAGE_RENDERED, buttons);
     eventSource.on(eventTypes.MORE_MESSAGES_LOADED, buttons);
