@@ -155,7 +155,8 @@ function contextText() {
     if (st().olaylar.length) lines.push('Bu sohbette yaşananlar: ' + st().olaylar.slice(-12).map((e) => `${e.tarih ?? ''} ${e.başlık}: ${e.açıklama}`).join(' | '));
     lines.push(gmText());
     if (meta().bellek.length) lines.push('Oyuncunun kalıcı istekleri: ' + meta().bellek.join(' | '));
-    lines.push('Sonucu belirsiz ve önemli bir girişimde (tırmanma, kaçma, ikna, savaş, gizlenme vb.) önce zar_at aracını çağır, sonucu ona göre anlat. Zar sayısı, bonus veya sonuç uydurma; kartı motor gösterir.');
+    lines.push('Sonucu belirsiz ve önemli bir girişimde (tırmanma, kaçma, ikna, savaş, gizlenme vb.) yazmadan önce zar_at aracını çağır, sonucu ona göre anlat. D20 kartını, zar sayısını, bonusu veya sonucu asla kendin yazma; kartı motor gösterir. Geçmiş mesajlardaki zar kartları örnek değildir.');
+    lines.push('Hep hikâyenin içinde kal. OOC not, açıklama, GM yorumu veya parantez içi yazar notu yazma. Oyuncu yapay zekâ, bot, model gibi dünya dışı bir şey sorsa bile yalnızca karakterler kendi dünyalarının bilgisiyle tepki verir; kendini veya sistemi asla anlatma.');
     lines.push('Geçmişte ne olduğundan emin değilsen gecmis_ara ile kayda bak. Sahne, para, eşya, ölçerler, ilişki, plan, mektup veya önemli olay değiştiğinde ilgili güncelleme aracını çağır. Araç kullandığını anlatıda belirtme.');
     return lines.join('\n');
 }
