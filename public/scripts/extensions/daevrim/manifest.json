@@ -1,0 +1,11 @@
+{
+    "display_name": "Daevrim",
+    "loading_order": 100,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "Daevrim",
+    "version": "2.4.0",
+    "homePage": "https://github.com/Poyraxx/SillyTavern-All-in-One"
+}

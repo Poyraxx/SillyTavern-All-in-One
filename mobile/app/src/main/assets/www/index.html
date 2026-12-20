@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="theme-color" content="#000000">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<link rel="stylesheet" href="style.css">
+<title>Daevrim</title>
+</head>
+<body>
+<header id="top">
+    <div id="status"><b id="title">Daevrim</b><small id="where"></small></div>
+    <button id="openPanel" class="icon" aria-label="Panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></svg></button>
+    <button id="openSettings" class="icon" aria-label="Ayarlar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
+</header>
+<main id="chat"></main>
+<div id="bar">
+    <div id="chips"></div>
+    <div id="inputRow">
+        <textarea id="input" rows="1" placeholder="Ne yapıyorsun?"></textarea>
+        <button id="send" aria-label="Gönder"></button>
+    </div>
+</div>
+<div id="shade"></div>
+<section id="panel" class="sheet">
+    <div class="grip"></div>
+    <nav id="tabs"></nav>
+    <div id="panelBody"></div>
+</section>
+<section id="settings" class="sheet">
+    <div class="grip"></div>
+    <h3>Ayarlar</h3>
+    <label>Sağlayıcı<select id="s_prov"><option value="opencode">OpenCode Go</option><option value="openrouter">OpenRouter</option><option value="custom">Diğer (OpenAI uyumlu)</option></select></label>
+    <label>API anahtarı<input id="s_key" type="password" autocomplete="off" spellcheck="false"></label>
+    <label>Model<input id="s_model" spellcheck="false"></label>
+    <label>Adres<input id="s_url" spellcheck="false"></label>
+    <div class="two">
+        <label>Bağlam (token)<input id="s_ctx" type="number"></label>
+        <label>Cevap uzunluğu<input id="s_out" type="number"></label>
+    </div>
+    <div class="two">
+        <label>Sıcaklık<input id="s_temp" type="number" step="0.05"></label>
+        <label>Düşünme<select id="s_effort"><option value="low">Az</option><option value="medium">Orta</option><option value="high">Çok</option></select></label>
+    </div>
+    <label>Yazı boyutu <span id="s_sizev"></span><input id="s_size" type="range" min="13" max="26"></label>
+    <div class="btns"><button id="s_save" class="primary">Kaydet</button><button id="s_test">Bağlantıyı dene</button></div>
+</section>
+<section id="sheet" class="sheet small"></section>
+<div id="toast"></div>
+<input type="file" id="file" accept=".json,.jsonl,application/json" hidden>
+<script src="app.js"></script>
+</body>
+</html>
