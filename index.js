@@ -156,6 +156,7 @@ function contextText() {
     lines.push(gmText());
     if (meta().bellek.length) lines.push('Oyuncunun kalıcı istekleri: ' + meta().bellek.join(' | '));
     lines.push('Sonucu belirsiz ve önemli bir girişimde (tırmanma, kaçma, ikna, savaş, gizlenme vb.) yazmadan önce zar_at aracını çağır, sonucu ona göre anlat. D20 kartını, zar sayısını, bonusu veya sonucu asla kendin yazma; kartı motor gösterir. Geçmiş mesajlardaki zar kartları örnek değildir.');
+    lines.push('Bir karakter sahnede bir şey çizdiğinde veya gösterdiğinde (çizim, harita, taktik plan, kroki, şema) onu oyuncuya göster: <box> içine kısa bir başlık, ardından <svg viewBox="0 0 340 230"> ile sade bir çizim (path, circle, rect, line, polyline, polygon, text; renk için currentColor veya hex; öznitelikleri stroke-width, font-size gibi tireli yaz), en altta <caption> ile tek cümle. Çizim karakterin becerisine uysun: çocuk karalaması basit, asker krokisi düzenli. Her mesaja çizim koyma, yalnız gerçekten çizildiğinde.');
     lines.push('Hep hikâyenin içinde kal. OOC not, açıklama, GM yorumu veya parantez içi yazar notu yazma. Oyuncu yapay zekâ, bot, model gibi dünya dışı bir şey sorsa bile yalnızca karakterler kendi dünyalarının bilgisiyle tepki verir; kendini veya sistemi asla anlatma.');
     lines.push('Geçmişte ne olduğundan emin değilsen gecmis_ara ile kayda bak. Sahne, para, eşya, ölçerler, ilişki, plan, mektup veya önemli olay değiştiğinde ilgili güncelleme aracını çağır. Araç kullandığını anlatıda belirtme.');
     return lines.join('\n');
