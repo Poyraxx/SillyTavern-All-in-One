@@ -233,8 +233,10 @@ const T = {
             next[k] = ['add', d];
         }
         for (const [k, [op, v]] of Object.entries(next)) {
-            if (op === 'set') { st().para[k] = v; delete st().para_net[k]; }
-            else if (st().para[k] != null) st().para[k] += v;
+            if (op === 'set') {
+                st().para[k] = v;
+                delete st().para_net[k];
+            } else if (st().para[k] != null) st().para[k] += v;
             else st().para_net[k] = (st().para_net[k] ?? 0) + v;
         }
         for (const x of a.cikar ?? []) {

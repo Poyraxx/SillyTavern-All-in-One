@@ -33,7 +33,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v3
       - working-directory: mobile
         run: chmod +x gradlew && ./gradlew assembleRelease
       - uses: actions/upload-artifact@v4
